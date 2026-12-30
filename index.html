@@ -67,6 +67,8 @@
   .people { list-style: none; padding: 0; }
   .people li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border-bottom: 1px solid #45449A; }
   .people li:last-child { border: 0; }
+  .people li > :first-child { margin-right: auto; }
+  .people .link, .people .slot { flex: 0 0 76px; text-align: right; }
   .people .link { align-self: center; font-size: 15px; }
 
   .host { display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 20px; background: var(--deep); }
@@ -373,9 +375,9 @@ function drawLobby() {
     el('ul', { className: 'people' }, game.names.map(n => el('li', {},
       el('span', {}, n.name),
       el('span', { className: 'soft' }, n.ready ? 'Факты готовы' : 'Фактов ещё нет'),
-      isHost && n.joined && n.name !== game.me && link('Отвязать', e => {
+      isHost && (!n.joined || n.name === game.me ? el('span', { className: 'slot' }) : link('Отвязать', e => {
         if (confirm(`Отвязать телефон от имени «${n.name}»? Факты останутся, имя можно будет выбрать заново.`)) host('release', { name: n.name }, e.target);
-      })))),
+      }))))),
     statusLine(),
     hostPanel(b => [btn('Начать игру', b(() => {
       const missing = game.names.filter(n => !n.ready).map(n => n.name);
