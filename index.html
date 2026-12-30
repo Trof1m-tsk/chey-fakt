@@ -153,6 +153,7 @@ function route() {
   visit++;
   clearTimeout(pollTimer);
   scrollTo(0, 0);
+  if (location.hash === '#host') { hostOpen = hostRescue = true; location.replace('#game'); return; }
   if (location.hash === '#facts') factsScreen();
   else if (location.hash === '#game') gameScreen();
   else homeScreen();
@@ -232,6 +233,7 @@ let choice = {};   // выбранное, но ещё не отправленн�
 let authors;       // ответы после «Проверить факты»
 let changes = 0;   // растёт при каждом действии: ответ опроса, начатого раньше, отбрасываем
 let hostOpen = false;
+let hostRescue = false; // открыт адрес с #host
 let busy = false;     // действие ещё летит до таблицы (это 1–3 секунды)
 let checking = false; // ведущий нажал «Следующий факт», сверяем голоса
 let warnedFor;        // факт, про который ведущего уже предупредили
@@ -292,6 +294,7 @@ async function act(action, data, button) {
 function apply(st) {
   if (game && (game.game !== st.game || game.phase !== st.phase)) authors = null;
   const moved = !game || game.phase !== st.phase || game.index !== st.index;
+  if (game && game.phase === 'lobby' && st.phase !== 'lobby') hostOpen = hostRescue = false;
   game = st;
   const key = JSON.stringify([st.phase, st.game, st.index, st.me, st.myVote, hostOpen, !!hostCode(),
     st.phase === 'lobby' || !st.me ? st.names : 0]);
@@ -466,6 +469,8 @@ function hostPanel(controls) {
       game.phase !== 'lobby' && link('Начать заново', guarded(
         () => confirm('Стереть все голоса и вернуться к началу? Факты останутся.'), 'reset')));
   }
+  // Когда игра идёт, у неё уже есть ведущий. Запасной вход, если его телефон сел: адрес с #host.
+  if (game.phase !== 'lobby' && !hostRescue) return null;
   if (!hostOpen) return link('Я ведущий', () => { hostOpen = true; drawn = null; apply(game); document.getElementById('code').focus(); });
   const input = el('input', { id: 'code', inputMode: 'numeric', autocomplete: 'off' });
   const ok = btn('Войти как ведущий', async () => {
@@ -475,7 +480,8 @@ function hostPanel(controls) {
     if (await act('host', { code, op: 'check' }, ok)) return;
     store.del('hostCode');
   });
-  return el('section', { className: 'host' }, el('label', { htmlFor: 'code' }, 'Код ведущего'), input, ok);
+  return el('section', { className: 'host' }, el('label', { htmlFor: 'code' }, 'Код ведущего'), input, ok,
+    link('Отмена', () => { input.blur(); hostOpen = hostRescue = false; drawn = null; apply(game); }));
 }
 
 route();
