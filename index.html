@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#2B2A6B">
+<title>Чей это факт?</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%232B2A6B'/><text x='50' y='74' font-size='68' font-weight='bold' text-anchor='middle' fill='%23FFC93C' font-family='sans-serif'>?</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;700&family=Unbounded:wght@600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #2B2A6B; --deep: #201F54; --line: #6361B0; --soft: #C9C8EE;
+    --paper: #FFFFFF; --ink: #1D1C47; --muted: #5F5E85;
+    --sun: #FFC93C; --good: #14734A; --bad: #B3261E;
+    --display: Unbounded, "Golos Text", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { color-scheme: light; -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; min-height: 100dvh; background: var(--bg); color: #fff;
+    font: 17px/1.45 "Golos Text", system-ui, sans-serif;
+  }
+  main {
+    max-width: 480px; min-height: 100dvh; margin: 0 auto; display: flex; flex-direction: column; gap: 16px;
+    padding: calc(20px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom));
+  }
+  h1, h2, p, ul { margin: 0; }
+  h1 { font: 600 40px/1.1 var(--display); text-wrap: balance; }
+  h2 { font: 600 23px/1.25 var(--display); text-wrap: balance; }
+  .soft { color: var(--soft); }
+  .push { margin-top: auto; }
+
+  button, select, input, textarea { font: inherit; }
+  button { cursor: pointer; touch-action: manipulation; }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 3px solid var(--sun); outline-offset: 3px; }
+  .btn {
+    width: 100%; min-height: 56px; padding: 14px 20px; border: 2px solid transparent; border-radius: 16px;
+    background: var(--sun); color: var(--ink); font-weight: 700; font-size: 18px;
+  }
+  .btn.ghost { background: transparent; border-color: var(--line); color: #fff; }
+  .btn.big { min-height: 104px; font: 600 21px/1.25 var(--display); border-radius: 24px; }
+  .link { min-height: 44px; padding: 8px 0; border: 0; background: none; color: var(--soft); text-decoration: underline; text-underline-offset: 4px; align-self: flex-start; }
+
+  .card { background: var(--paper); color: var(--ink); border-radius: 20px; padding: 18px; }
+  label, .label { display: block; font-weight: 500; }
+  select, input, textarea {
+    width: 100%; border: 2px solid #B9B8D6; border-radius: 12px; background: #fff; color: var(--ink); padding: 13px 14px;
+  }
+  select {
+    min-height: 54px; appearance: none; padding-right: 44px;
+    background: #fff url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='9' fill='none' stroke='%231D1C47' stroke-width='2.5'><path d='M1 1l6 6 6-6'/></svg>") no-repeat right 16px center;
+  }
+  textarea { display: block; min-height: 82px; margin-top: 8px; resize: none; }
+  textarea::placeholder { color: #75749A; }
+
+  .fact-card { display: flex; flex-direction: column; gap: 14px; padding: 26px 22px; border-radius: 26px; min-height: 230px; justify-content: center; }
+  .fact-card .who { font: 600 16px/1.3 var(--display); color: var(--muted); }
+  .fact-card .what { font: 600 25px/1.35 var(--display); overflow-wrap: anywhere; }
+  .fact-card.long .what { font-size: 19px; }
+
+  .msg { min-height: 1.45em; font-weight: 500; }
+  .msg.err { color: #FFC4BD; }
+  .people { list-style: none; padding: 0; }
+  .people li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; border-bottom: 1px solid #45449A; }
+  .people li:last-child { border: 0; }
+  .people .link { align-self: center; font-size: 15px; }
+
+  .host { display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 20px; background: var(--deep); }
+  .row { display: flex; gap: 10px; }
+  .row .btn.ghost { flex: 0 0 104px; width: auto; }
+
+  .answer { display: grid; gap: 12px; }
+  .answer .text { overflow-wrap: anywhere; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-top: 12px; border-top: 1px solid #DDDCEE; }
+  .pair small { display: block; color: var(--muted); font-size: 14px; }
+  .pair b { font-size: 18px; }
+  .good { color: var(--good); } .bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+// Адрес веб-приложения Google Apps Script (заканчивается на /exec).
+const API = location.hostname === 'localhost' ? '/api' : 'https://script.google.com/macros/s/AKfycbwrWzUp_ApHxftGlUtvuKYIWkHlJE1CsioyEgF-6PzGL9tfbIf12gHWJ5qSHTyXzlEN/exec';
+const PREFIX = 'Этот человек ';
+const app = document.getElementById('app');
+
+// ---------- Память телефона ----------
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+let device = store.get('device');
+if (!device) {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  device = 'd-' + [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  store.set('device', device);
+}
+
+// ---------- Сервер ----------
+async function api(action, data = {}) {
+  let res;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 25000);
+  try {
+    // Без заголовка JSON: иначе браузер шлёт предварительный запрос, который Google не принимает.
+    const r = await fetch(API, { method: 'POST', body: JSON.stringify({ ...data, action, device }), signal: ctl.signal });
+    res = await r.json();
+  } catch {
+    throw new Error('Нет связи. Проверьте интернет и попробуйте ещё раз.');
+  } finally { clearTimeout(timer); }
+  if (!res.ok) throw new Error(res.error);
+  return res;
+}
+
+// ---------- Разметка ----------
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k in n) n[k] = v; else n.setAttribute(k, v);
+  }
+  n.append(...kids.flat().filter(k => k != null && k !== false));
+  return n;
+}
+const show = (...kids) => app.replaceChildren(...kids.flat().filter(Boolean));
+const btn = (text, onclick, cls = '') => el('button', { type: 'button', className: 'btn ' + cls, onclick }, text);
+const link = (text, onclick) => el('button', { type: 'button', className: 'link', onclick }, text);
+const homeLink = () => link('На главную', () => { location.hash = ''; });
+const message = () => el('p', { className: 'msg', role: 'status' });
+function say(node, text, isError) { node.textContent = text; node.className = 'msg' + (isError ? ' err' : ''); }
+
+function nameSelect(names, placeholder, value, onchange) {
+  const s = el('select', {},
+    el('option', { value: '', disabled: true }, placeholder),
+    names.map(n => el('option', { value: n.name, disabled: !!n.taken }, n.name + (n.taken ? ' (занято)' : ''))));
+  s.value = value || '';
+  s.onchange = () => onchange && onchange(s.value);
+  return s;
+}
+
+// ---------- Навигация ----------
+let visit = 0; // растёт при смене экрана, чтобы опоздавшие ответы не рисовали поверх
+let pollTimer;
+function route() {
+  visit++;
+  clearTimeout(pollTimer);
+  scrollTo(0, 0);
+  if (location.hash === '#facts') factsScreen();
+  else if (location.hash === '#game') gameScreen();
+  else homeScreen();
+}
+addEventListener('hashchange', route);
+
+function homeScreen() {
+  show(
+    el('h1', {}, 'Чей это факт?'),
+    el('p', { className: 'soft' }, 'Напишите три факта о себе, а потом вместе угадывайте, кто есть кто.'),
+    el('div', { className: 'push' }),
+    btn('Мои факты', () => { location.hash = 'facts'; }, 'big'),
+    btn('Начать игру', () => { location.hash = 'game'; }, 'big ghost'),
+  );
+}
+
+function loadError(err, retry) {
+  show(el('h2', {}, 'Не загрузилось'), el('p', { className: 'soft' }, err.message), btn('Попробовать ещё раз', retry), homeLink());
+}
+
+// ---------- Факты ----------
+async function factsScreen() {
+  const v = visit;
+  show(el('h2', {}, 'Мои факты'), el('p', { className: 'soft' }, 'Загружаем…'));
+  let data;
+  try { data = await api('me'); }
+  catch (e) { if (v === visit) loadError(e, route); return; }
+  if (v !== visit) return;
+
+  const locked = data.phase !== 'lobby';
+  let draft = null;
+  try { draft = JSON.parse(store.get('draft')); } catch {}
+  const values = !locked && Array.isArray(draft) && draft.length === 3 ? draft : data.facts;
+  const msg = message();
+  const examples = ['однажды выиграл в лотерею', 'боится голубей', 'умеет жонглировать'];
+
+  const areas = values.map((text, i) => el('textarea', {
+    id: 'fact' + i, value: text, maxLength: 200, rows: 2, disabled: locked, placeholder: examples[i],
+    oninput: () => { store.set('draft', JSON.stringify(areas.map(a => a.value))); say(msg, ''); },
+  }));
+  const who = data.me ? null : nameSelect(data.names, 'Выберите своё имя', '', () => say(msg, ''));
+  if (who) who.id = 'who';
+
+  const save = btn('Сохранить факты', async () => {
+    if (who && !who.value) { say(msg, 'Выберите своё имя.', true); who.focus(); return; }
+    const empty = areas.find(a => !a.value.trim());
+    if (empty) { say(msg, 'Нужно заполнить все три факта.', true); empty.focus(); return; }
+    save.disabled = true; areas.forEach(a => a.disabled = true);
+    say(msg, 'Сохраняем…');
+    try {
+      await api('saveFacts', { name: who ? who.value : data.me, facts: areas.map(a => a.value) });
+      store.del('draft');
+      if (v !== visit) return;
+      if (who) who.disabled = true;
+      say(msg, 'Факты сохранены. До начала игры их можно изменить с этого же телефона.');
+    } catch (e) { say(msg, e.message, true); }
+    save.disabled = false; areas.forEach(a => a.disabled = false);
+  });
+
+  show(
+    el('h2', {}, data.me ? data.me + ', ваши факты' : 'Мои факты'),
+    el('p', { className: 'soft' }, locked
+      ? 'Игра уже идёт, поэтому менять факты нельзя.'
+      : 'Другие увидят факт без имени. Пишите в мужском роде («этот человек прыгал»), чтобы не выдать себя.'),
+    who && el('div', { className: 'card' }, el('label', { htmlFor: 'who', style: 'margin-bottom:8px' }, 'Кто вы?'), who),
+    areas.map((a, i) => el('div', { className: 'card' }, el('label', { htmlFor: a.id }, `${i + 1}. Этот человек…`), a)),
+    msg,
+    !locked && save,
+    homeLink(),
+  );
+}
+
+// ---------- Игра ----------
+let game;          // последнее состояние с сервера
+let drawn;         // что сейчас нарисовано, чтобы не перерисовывать открытый список
+let choice = {};   // выбранное, но ещё не отправленное имя
+let authors;       // ответы после «Проверить факты»
+let changes = 0;   // растёт при каждом действии: ответ опроса, начатого раньше, отбрасываем
+let hostOpen = false;
+
+function gameScreen() {
+  game = drawn = authors = null; choice = {};
+  show(el('h2', {}, 'Игра'), el('p', { className: 'soft' }, 'Подключаемся…'));
+  poll();
+}
+
+async function poll() {
+  clearTimeout(pollTimer);
+  if (document.hidden) return;
+  const v = visit, c = changes;
+  try {
+    const st = await api('state');
+    if (v !== visit) return;
+    if (c === changes) apply(st);
+  } catch (e) {
+    if (v !== visit) return;
+    if (!game) { loadError(e, route); return; }
+    status('Нет связи, пробуем снова…', true);
+  }
+  clearTimeout(pollTimer);
+  if (game && game.phase === 'finished') pollTimer = setTimeout(poll, 8000);
+  else pollTimer = setTimeout(poll, 2000);
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && location.hash === '#game') poll();
+});
+
+function status(text, isError) {
+  const n = document.getElementById('status');
+  if (n) say(n, text, isError);
+}
+
+async function act(action, data, button) {
+  const v = visit;
+  changes++;
+  if (button) button.disabled = true;
+  try {
+    const st = await api(action, data);
+    changes++;
+    if (v === visit) { drawn = null; apply(st); }
+    return true;
+  } catch (e) {
+    changes++;
+    if (v === visit) status(e.message, true);
+    if (button) button.disabled = false;
+    return false;
+  }
+}
+
+function apply(st) {
+  if (game && (game.game !== st.game || game.phase !== st.phase)) authors = null;
+  const moved = !game || game.phase !== st.phase || game.index !== st.index;
+  game = st;
+  const key = JSON.stringify([st.phase, st.game, st.index, st.me, st.myVote, hostOpen, !!hostCode(),
+    st.phase === 'lobby' || !st.me ? st.names : 0]);
+  if (key !== drawn) {
+    // Не закрываем список имён, пока человек выбирает.
+    const active = document.activeElement;
+    if (!moved && active && ['SELECT', 'INPUT'].includes(active.tagName) && app.contains(active) && drawn) return updateCount();
+    drawn = key;
+    draw();
+    if (moved) scrollTo(0, 0);
+  }
+  updateCount();
+}
+
+function updateCount() {
+  const n = document.getElementById('count');
+  if (!n || game.phase !== 'playing') return;
+  const total = game.names.filter(x => x.joined).length;
+  n.textContent = `Проголосовали ${total - game.waiting.length} из ${total}` +
+    (hostCode() && game.waiting.length ? `. Ждём: ${game.waiting.join(', ')}` : '');
+}
+
+const statusLine = () => { const m = message(); m.id = 'status'; return m; };
+
+function draw() {
+  if (!game.me) return drawJoin();
+  if (game.phase === 'lobby') return drawLobby();
+  if (game.phase === 'playing') return drawFact();
+  drawAnswers();
+}
+
+function drawJoin() {
+  const s = nameSelect(game.names, 'Выберите своё имя', '', () => { go.disabled = !s.value; });
+  s.id = 'join';
+  const go = btn('Войти в игру', () => { s.blur(); act('join', { name: s.value }, go); });
+  go.disabled = true;
+  show(
+    el('h2', {}, 'Кто вы?'),
+    el('p', { className: 'soft' }, 'Имя закрепится за этим телефоном.'),
+    el('div', { className: 'card' }, el('label', { htmlFor: 'join', style: 'margin-bottom:8px' }, 'Ваше имя'), s),
+    statusLine(), go, homeLink(),
+  );
+}
+
+function drawLobby() {
+  const isHost = !!hostCode();
+  show(
+    el('h2', {}, 'Ждём начала'),
+    el('p', { className: 'soft' }, isHost ? 'Когда все напишут факты, начинайте.' : 'Ведущий скоро начнёт. Первый факт появится сам.'),
+    el('ul', { className: 'people' }, game.names.map(n => el('li', {},
+      el('span', {}, n.name),
+      el('span', { className: 'soft' }, n.ready ? 'Факты готовы' : 'Фактов ещё нет'),
+      isHost && n.joined && n.name !== game.me && link('Отвязать', e => {
+        if (confirm(`Отвязать телефон от имени «${n.name}»? Факты останутся, имя можно будет выбрать заново.`)) host('release', { name: n.name }, e.target);
+      })))),
+    statusLine(),
+    hostPanel(b => [btn('Начать игру', b(() => {
+      const missing = game.names.filter(n => !n.ready).map(n => n.name);
+      return !missing.length || confirm(`Фактов ещё нет: ${missing.join(', ')}. Начать без них?`);
+    }, 'start'))]),
+    homeLink(),
+  );
+}
+
+function drawFact() {
+  const id = game.game + ':' + game.index;
+  const text = game.fact.startsWith(PREFIX) ? game.fact.slice(PREFIX.length) : game.fact;
+  const s = nameSelect(game.names.map(n => ({ name: n.name })), 'Выберите имя', choice[id] || game.myVote, val => {
+    choice[id] = val; sync();
+  });
+  s.id = 'vote';
+  const vote = btn('', () => { s.blur(); act('vote', { game: game.game, index: game.index, choice: s.value }, vote); });
+  const note = statusLine();
+  const sync = () => {
+    vote.textContent = game.myVote ? 'Изменить голос' : 'Проголосовать';
+    vote.disabled = !s.value || s.value === game.myVote;
+    say(note, game.myVote ? `Ваш голос: ${game.myVote}` : '');
+  };
+  sync();
+  const last = game.index + 1 === game.total;
+  show(
+    el('p', { className: 'soft' }, `Факт ${game.index + 1} из ${game.total}`),
+    el('div', { className: 'card fact-card' + (text.length > 90 ? ' long' : '') },
+      el('p', { className: 'who' }, 'Этот человек'), el('p', { className: 'what' }, text)),
+    el('label', { htmlFor: 'vote' }, 'Чей это факт?'),
+    s, vote, note,
+    el('p', { className: 'soft', id: 'count' }),
+    hostPanel(b => [el('div', { className: 'row' },
+      game.index > 0 && btn('Назад', b(() => true, 'back', { from: game.index }), 'ghost'),
+      btn(last ? 'Закончить' : 'Следующий факт', b(() =>
+        !game.waiting.length || confirm(`Ещё не проголосовали: ${game.waiting.join(', ')}. Идти дальше?`),
+        'next', { from: game.index })))]),
+  );
+}
+
+function drawAnswers() {
+  const check = !authors && btn('Проверить факты', async () => {
+    const v = visit;
+    check.disabled = true;
+    try {
+      const r = await api('reveal');
+      if (v !== visit || game.phase !== 'finished') return;
+      authors = r.authors; draw(); scrollTo(0, 0);
+    } catch (e) { check.disabled = false; status(e.message, true); }
+  });
+  show(
+    el('h2', {}, authors ? 'Кто есть кто' : 'Ваши ответы'),
+    el('p', { className: 'soft' }, authors ? 'Теперь видно, чей это был факт.' : 'Все факты пройдены. Посмотрите свои ответы и проверьте их.'),
+    game.answers.map((a, i) => {
+      const hit = authors && a.myVote === authors[i];
+      return el('div', { className: 'card answer' },
+        el('p', { className: 'text' }, `${i + 1}. ${a.fact}`),
+        el('div', { className: 'pair' },
+          el('div', {}, el('small', {}, 'Вы выбрали'), el('b', {}, a.myVote || 'Нет голоса')),
+          authors && el('div', {}, el('small', {}, 'На самом деле'),
+            el('b', { className: hit ? 'good' : 'bad' }, (hit ? '✓ ' : '✗ ') + authors[i]))));
+    }),
+    statusLine(), check,
+    hostPanel(() => []),
+    homeLink(),
+  );
+}
+
+// ---------- Ведущий ----------
+function hostCode() { return store.get('hostCode'); }
+function host(op, data, button) { return act('host', { code: hostCode(), op, ...data }, button); }
+
+function hostPanel(controls) {
+  if (hostCode()) {
+    const guarded = (ok, op, data) => e => { if (ok()) host(op, data, e.target); };
+    return el('section', { className: 'host' },
+      el('p', { className: 'soft' }, 'Вы ведущий'),
+      controls(guarded),
+      game.phase !== 'lobby' && link('Начать заново', guarded(
+        () => confirm('Стереть все голоса и вернуться к началу? Факты останутся.'), 'reset')));
+  }
+  if (!hostOpen) return link('Я ведущий', () => { hostOpen = true; drawn = null; apply(game); document.getElementById('code').focus(); });
+  const input = el('input', { id: 'code', inputMode: 'numeric', autocomplete: 'off' });
+  const ok = btn('Войти как ведущий', async () => {
+    const code = input.value.trim();
+    input.blur();
+    store.set('hostCode', code);
+    if (await act('host', { code, op: 'check' }, ok)) return;
+    store.del('hostCode');
+  });
+  return el('section', { className: 'host' }, el('label', { htmlFor: 'code' }, 'Код ведущего'), input, ok);
+}
+
+route();
+</script>
+</body>
+</html>
