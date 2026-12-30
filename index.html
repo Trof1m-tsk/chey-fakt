@@ -62,6 +62,16 @@
   .fact-card .what { font: 600 25px/1.35 var(--display); overflow-wrap: anywhere; }
   .fact-card.long .what { font-size: 19px; }
 
+  .name-row { display: flex; gap: 10px; margin-top: 8px; }
+  .name-row input { flex: 1; min-width: 0; min-height: 54px; }
+  .name-row .btn { flex: 0 0 76px; min-height: 54px; padding: 0 12px; }
+  .me-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .card .link { color: #45449A; align-self: center; }
+  .who-name { min-width: 0; overflow-wrap: anywhere; }
+  .people .soft { flex: none; }
+  .me { overflow-wrap: anywhere; font: 600 23px/1.3 var(--display); }
+  .check { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-top: 10px; }
+  .check input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--bg); }
   .msg { min-height: 1.45em; font-weight: 500; }
   .msg.err { color: #FFC4BD; }
   .people { list-style: none; padding: 0; }
@@ -127,10 +137,10 @@ function el(tag, props = {}, ...kids) {
   for (const [k, v] of Object.entries(props)) {
     if (k in n) n[k] = v; else n.setAttribute(k, v);
   }
-  n.append(...kids.flat().filter(k => k != null && k !== false));
+  n.append(...kids.flat(Infinity).filter(k => k != null && k !== false));
   return n;
 }
-const show = (...kids) => app.replaceChildren(...kids.flat().filter(Boolean));
+const show = (...kids) => app.replaceChildren(...kids.flat(Infinity).filter(Boolean));
 const btn = (text, onclick, cls = '') => el('button', { type: 'button', className: 'btn ' + cls, onclick }, text);
 const link = (text, onclick) => el('button', { type: 'button', className: 'link', onclick }, text);
 const homeLink = () => link('На главную', () => { location.hash = ''; });
@@ -149,25 +159,126 @@ function nameSelect(names, placeholder, value, onchange) {
 // ---------- Навигация ----------
 let visit = 0; // растёт при смене экрана, чтобы опоздавшие ответы не рисовали поверх
 let pollTimer;
+const go = hash => location.replace('#' + hash); // без записи в историю, чтобы «Назад» не зацикливался
 function route() {
+  if (location.hash === '#host') { hostRescue = true; go('game'); return; }
   visit++;
   clearTimeout(pollTimer);
+  drawn = null;
+  busy = checking = false;
   scrollTo(0, 0);
-  if (location.hash === '#host') { hostOpen = hostRescue = true; location.replace('#game'); return; }
   if (location.hash === '#facts') factsScreen();
-  else if (location.hash === '#game') gameScreen();
-  else homeScreen();
+  else if (game) apply(game);
+  else show(el('h1', {}, 'Чей это факт?'), el('p', { className: 'soft' }, 'Подключаемся…'));
+  poll();
 }
 addEventListener('hashchange', route);
 
-function homeScreen() {
+// ---------- Стартовая страница ----------
+let typedName = '';
+let adminOpen = false; // галочка стоит, но код ещё не введён
+let renaming = false;
+const isAdmin = () => !!hostCode();
+
+function drawHome() {
+  const { me, phase } = game;
+  const facts = btn('Мои факты', () => { location.hash = 'facts'; }, 'big');
+  facts.disabled = !me;
+  let main;
+  if (phase === 'finished' && me) {
+    main = btn('Итоги игры', () => { location.hash = 'game'; }, 'big ghost');
+  } else {
+    main = btn(checking ? 'Проверяем факты…' : 'Начать игру', startGame, 'big ghost');
+    main.disabled = !me || !isAdmin() || busy || checking;
+  }
   show(
     el('h1', {}, 'Чей это факт?'),
     el('p', { className: 'soft' }, 'Напишите три факта о себе, а потом вместе угадывайте, кто есть кто.'),
-    el('div', { className: 'push' }),
-    btn('Мои факты', () => { location.hash = 'facts'; }, 'big'),
-    btn('Начать игру', () => { location.hash = 'game'; }, 'big ghost'),
+    el('div', { className: 'card' }, me && !renaming
+      ? [el('div', { className: 'me-row' }, el('div', {}, el('small', {}, 'Ваше имя'), el('div', { className: 'me' }, me)),
+          phase === 'lobby' && link('Изменить', () => { renaming = true; typedName = me; drawn = null; apply(game); document.getElementById('name').focus(); })),
+        adminFields()]
+      : nameForm()),
+    statusLine(),
+    facts, main,
+    me && phase === 'lobby' && !isAdmin() && el('p', { className: 'soft' }, 'Игру начнёт администратор. Первый факт откроется сам, просто не закрывайте страницу.'),
+    me && isAdmin() && phase === 'lobby' && peopleList(),
   );
+}
+
+function nameForm() {
+  const input = el('input', { id: 'name', value: typedName, autocomplete: 'off', autocapitalize: 'words', maxLength: 30, enterKeyHint: 'done',
+    oninput: () => { typedName = input.value; status(''); } });
+  const ok = el('button', { type: 'submit', className: 'btn' }, 'ОК');
+  return el('form', { onsubmit: e => {
+    e.preventDefault();
+    const name = input.value.trim();
+    if (!name) { status('Введите своё имя.', true); input.focus(); return; }
+    input.blur();
+    status('Сохраняем имя…');
+    act('join', { name }, ok, () => { renaming = false; typedName = ''; });
+  } }, el('label', { htmlFor: 'name' }, 'Ваше имя'), el('div', { className: 'name-row' }, input, ok));
+}
+
+function adminFields() {
+  const redraw = () => { drawn = null; apply(game); };
+  const box = el('input', { type: 'checkbox', checked: isAdmin() || adminOpen, onchange: () => {
+    adminOpen = box.checked;
+    if (!box.checked) store.del('hostCode');
+    redraw();
+    if (adminOpen) document.getElementById('code').focus();
+  } });
+  return [el('label', { className: 'check' }, box, 'Я администратор'), adminOpen && !isAdmin() && codeForm()];
+}
+
+function codeForm() {
+  const input = el('input', { id: 'code', inputMode: 'numeric', autocomplete: 'off', enterKeyHint: 'done' });
+  const ok = el('button', { type: 'submit', className: 'btn' }, 'ОК');
+  return el('form', { onsubmit: async e => {
+    e.preventDefault();
+    const code = input.value.trim();
+    if (!code) { status('Введите код администратора.', true); input.focus(); return; }
+    input.blur();
+    status('Проверяем код…');
+    // Код запоминаем только после ответа таблицы: иначе кнопки администратора мелькнут раньше времени.
+    if (await act('host', { code, op: 'check' }, ok, () => store.set('hostCode', code))) adminOpen = hostRescue = false;
+  } }, el('label', { htmlFor: 'code' }, 'Код администратора'), el('div', { className: 'name-row' }, input, ok));
+}
+
+function peopleList() {
+  return el('section', {}, el('p', { className: 'soft' }, `Игроки: ${game.names.length}`),
+    el('ul', { className: 'people' }, game.names.map(n => el('li', {},
+      el('span', { className: 'who-name' }, n.name),
+      el('span', { className: 'soft' }, n.ready ? 'Факты готовы' : 'Фактов ещё нет'),
+      n.name === game.me ? el('span', { className: 'slot' })
+        : n.joined ? link('Отвязать', e => {
+          if (confirm(n.ready ? `Отвязать телефон от имени «${n.name}»? Факты останутся, имя можно будет ввести заново.`
+            : `Убрать «${n.name}» из списка? Фактов у этого игрока ещё нет.`)) host('release', { name: n.name }, e.target);
+        }) : link('Удалить', e => {
+          if (confirm(`Удалить «${n.name}» вместе с фактами? Вернуть их будет нельзя.`)) host('remove', { name: n.name }, e.target);
+        })))));
+}
+
+async function startGame() {
+  const v = visit;
+  changes++; checking = true; drawn = null; apply(game);
+  let error;
+  try {
+    const st = await api('state'); // свежие данные: кто-то мог сохранить факты только что
+    if (v !== visit) return;
+    changes++; checking = false; drawn = null; apply(st);
+  } catch (e) { error = e; }
+  if (v !== visit) return;
+  if (error) { changes++; checking = false; drawn = null; apply(game); status(error.message, true); return; }
+  if (game.phase !== 'lobby') return;
+  const missing = game.names.filter(n => !n.ready).map(n => n.name);
+  if (missing.length && !confirm(`Не заполнили факты: ${missing.join(', ')}. В игре их не будет. Начать без них?`)) return;
+  busy = true; drawn = null; apply(game); // гасим кнопку на время запуска
+  status('Начинаем игру…');
+  if (!await host('start') && v === visit) {
+    const text = document.getElementById('status').textContent;
+    drawn = null; apply(game); status(text, true);
+  }
 }
 
 function loadError(err, retry) {
@@ -182,6 +293,7 @@ async function factsScreen() {
   try { data = await api('me'); }
   catch (e) { if (v === visit) loadError(e, route); return; }
   if (v !== visit) return;
+  if (!data.me) { go(''); return; }
 
   const locked = data.phase !== 'lobby';
   let draft = null;
@@ -194,31 +306,25 @@ async function factsScreen() {
     id: 'fact' + i, value: text, maxLength: 200, rows: 2, disabled: locked, placeholder: examples[i],
     oninput: () => { store.set('draft', JSON.stringify(areas.map(a => a.value))); say(msg, ''); },
   }));
-  const who = data.me ? null : nameSelect(data.names, 'Выберите своё имя', '', () => say(msg, ''));
-  if (who) who.id = 'who';
-
   const save = btn('Сохранить факты', async () => {
-    if (who && !who.value) { say(msg, 'Выберите своё имя.', true); who.focus(); return; }
     const empty = areas.find(a => !a.value.trim());
     if (empty) { say(msg, 'Нужно заполнить все три факта.', true); empty.focus(); return; }
     save.disabled = true; areas.forEach(a => a.disabled = true);
     say(msg, 'Сохраняем…');
     try {
-      await api('saveFacts', { name: who ? who.value : data.me, facts: areas.map(a => a.value) });
+      await api('saveFacts', { name: data.me, facts: areas.map(a => a.value) });
       store.del('draft');
       if (v !== visit) return;
-      if (who) who.disabled = true;
       say(msg, 'Факты сохранены. До начала игры их можно изменить с этого же телефона.');
     } catch (e) { say(msg, e.message, true); }
     save.disabled = false; areas.forEach(a => a.disabled = false);
   });
 
   show(
-    el('h2', {}, data.me ? data.me + ', ваши факты' : 'Мои факты'),
+    el('h2', {}, data.me + ', ваши факты'),
     el('p', { className: 'soft' }, locked
-      ? 'Игра уже идёт, поэтому менять факты нельзя.'
+      ? 'Менять факты можно, пока игра не началась.'
       : 'Другие увидят факт без имени. Пишите в мужском роде («этот человек прыгал»), чтобы не выдать себя.'),
-    who && el('div', { className: 'card' }, el('label', { htmlFor: 'who', style: 'margin-bottom:8px' }, 'Кто вы?'), who),
     areas.map((a, i) => el('div', { className: 'card' }, el('label', { htmlFor: a.id }, `${i + 1}. Этот человек…`), a)),
     msg,
     !locked && save,
@@ -232,17 +338,10 @@ let drawn;         // что сейчас нарисовано, чтобы не 
 let choice = {};   // выбранное, но ещё не отправленное имя
 let authors;       // ответы после «Проверить факты»
 let changes = 0;   // растёт при каждом действии: ответ опроса, начатого раньше, отбрасываем
-let hostOpen = false;
 let hostRescue = false; // открыт адрес с #host
 let busy = false;     // действие ещё летит до таблицы (это 1–3 секунды)
-let checking = false; // ведущий нажал «Следующий факт», сверяем голоса
-let warnedFor;        // факт, про который ведущего уже предупредили
-
-function gameScreen() {
-  game = drawn = authors = warnedFor = null; choice = {}; busy = checking = false;
-  show(el('h2', {}, 'Игра'), el('p', { className: 'soft' }, 'Подключаемся…'));
-  poll();
-}
+let checking = false; // администратор нажал «Начать» или «Следующий факт», сверяем голоса
+let warnedFor;        // факт, про который администратора уже предупредили
 
 async function poll() {
   clearTimeout(pollTimer);
@@ -254,7 +353,7 @@ async function poll() {
     if (c === changes) apply(st);
   } catch (e) {
     if (v !== visit) return;
-    if (!game) { loadError(e, route); return; }
+    if (!game && location.hash !== '#facts') { loadError(e, route); return; }
     status('Нет связи, пробуем снова…', true);
   }
   clearTimeout(pollTimer);
@@ -262,7 +361,7 @@ async function poll() {
   else pollTimer = setTimeout(poll, 2000);
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && location.hash === '#game') poll();
+  if (!document.hidden) poll();
 });
 
 function status(text, isError) {
@@ -270,7 +369,7 @@ function status(text, isError) {
   if (n) say(n, text, isError);
 }
 
-async function act(action, data, button) {
+async function act(action, data, button, onOk) {
   const v = visit;
   changes++;
   if (button) button.disabled = true;
@@ -280,6 +379,7 @@ async function act(action, data, button) {
     const st = await api(action, data);
     changes++;
     busy = false;
+    if (onOk) onOk();
     if (v === visit) { drawn = null; apply(st); }
     return true;
   } catch (e) {
@@ -294,16 +394,22 @@ async function act(action, data, button) {
 function apply(st) {
   if (game && (game.game !== st.game || game.phase !== st.phase)) authors = null;
   const moved = !game || game.phase !== st.phase || game.index !== st.index;
-  if (game && game.phase === 'lobby' && st.phase !== 'lobby') hostOpen = hostRescue = false;
   game = st;
-  const key = JSON.stringify([st.phase, st.game, st.index, st.me, st.myVote, hostOpen, !!hostCode(),
-    st.phase === 'lobby' || !st.me ? st.names : 0]);
+  // Игра началась: всех с именем переносим на текущий факт. Начали заново: возвращаем на старт.
+  const here = location.hash.slice(1);
+  if (st.me && st.phase === 'playing' && here !== 'game') { go('game'); return; }
+  if (here === 'game' && (!st.me || st.phase === 'lobby')) { hostRescue = false; go(''); return; }
+  if (here === 'facts') return;
+  const key = JSON.stringify([st.phase, st.game, st.index, st.me, st.myVote, isAdmin(), adminOpen, renaming, hostRescue,
+    here ? 0 : [busy, checking, st.me && isAdmin() ? st.names : 0]]);
   if (key !== drawn) {
-    // Не закрываем список имён, пока человек выбирает.
+    // Не перерисовываем, пока человек выбирает имя или печатает.
     const active = document.activeElement;
-    if (!moved && active && ['SELECT', 'INPUT'].includes(active.tagName) && app.contains(active) && drawn) return updateCount();
+    if (!moved && active && active.matches('select, input:not([type=checkbox])') && app.contains(active) && drawn) return updateCount();
     drawn = key;
-    draw();
+    if (!here) drawHome();
+    else if (st.phase === 'playing') drawFact();
+    else drawAnswers();
     if (moved) scrollTo(0, 0);
   }
   updateCount();
@@ -350,46 +456,6 @@ async function nextFact() {
 
 const statusLine = () => { const m = message(); m.id = 'status'; return m; };
 
-function draw() {
-  if (!game.me) return drawJoin();
-  if (game.phase === 'lobby') return drawLobby();
-  if (game.phase === 'playing') return drawFact();
-  drawAnswers();
-}
-
-function drawJoin() {
-  const s = nameSelect(game.names, 'Выберите своё имя', '', () => { go.disabled = !s.value; });
-  s.id = 'join';
-  const go = btn('Войти в игру', () => { s.blur(); act('join', { name: s.value }, go); });
-  go.disabled = true;
-  show(
-    el('h2', {}, 'Кто вы?'),
-    el('p', { className: 'soft' }, 'Имя закрепится за этим телефоном.'),
-    el('div', { className: 'card' }, el('label', { htmlFor: 'join', style: 'margin-bottom:8px' }, 'Ваше имя'), s),
-    statusLine(), go, homeLink(),
-  );
-}
-
-function drawLobby() {
-  const isHost = !!hostCode();
-  show(
-    el('h2', {}, 'Ждём начала'),
-    el('p', { className: 'soft' }, isHost ? 'Когда все напишут факты, начинайте.' : 'Ведущий скоро начнёт. Первый факт появится сам.'),
-    el('ul', { className: 'people' }, game.names.map(n => el('li', {},
-      el('span', {}, n.name),
-      el('span', { className: 'soft' }, n.ready ? 'Факты готовы' : 'Фактов ещё нет'),
-      isHost && (!n.joined || n.name === game.me ? el('span', { className: 'slot' }) : link('Отвязать', e => {
-        if (confirm(`Отвязать телефон от имени «${n.name}»? Факты останутся, имя можно будет выбрать заново.`)) host('release', { name: n.name }, e.target);
-      }))))),
-    statusLine(),
-    hostPanel(b => [btn('Начать игру', b(() => {
-      const missing = game.names.filter(n => !n.ready).map(n => n.name);
-      return !missing.length || confirm(`Фактов ещё нет: ${missing.join(', ')}. Начать без них?`);
-    }, 'start'))]),
-    homeLink(),
-  );
-}
-
 function drawFact() {
   const id = factId();
   const text = game.fact.startsWith(PREFIX) ? game.fact.slice(PREFIX.length) : game.fact;
@@ -418,8 +484,8 @@ function drawFact() {
     el('p', { className: 'soft' }, `Факт ${game.index + 1} из ${game.total}`),
     el('div', { className: 'card fact-card' + (text.length > 90 ? ' long' : '') },
       el('p', { className: 'who' }, 'Этот человек'), el('p', { className: 'what' }, text)),
-    el('label', { htmlFor: 'vote' }, 'Чей это факт?'),
-    s, vote, note,
+    ...(game.inGame ? [el('label', { htmlFor: 'vote' }, 'Чей это факт?'), s, vote, note]
+      : [el('p', {}, 'Вы смотрите игру: голосуют те, кто заполнил факты до её начала.'), note]),
     el('p', { className: 'soft', id: 'count' }),
     hostPanel(b => [
       el('p', { id: 'warn', role: 'status' }),
@@ -435,7 +501,7 @@ function drawAnswers() {
     try {
       const r = await api('reveal');
       if (v !== visit || game.phase !== 'finished') return;
-      authors = r.authors; draw(); scrollTo(0, 0);
+      authors = r.authors; drawAnswers(); scrollTo(0, 0);
     } catch (e) { check.disabled = false; status(e.message, true); }
   });
   show(
@@ -446,7 +512,7 @@ function drawAnswers() {
       return el('div', { className: 'card answer' },
         el('p', { className: 'text' }, `${i + 1}. ${a.fact}`),
         el('div', { className: 'pair' },
-          el('div', {}, el('small', {}, 'Вы выбрали'), el('b', {}, a.myVote || 'Нет голоса')),
+          game.inGame && el('div', {}, el('small', {}, 'Вы выбрали'), el('b', {}, a.myVote || 'Нет голоса')),
           authors && el('div', {}, el('small', {}, 'На самом деле'),
             el('b', { className: hit ? 'good' : 'bad' }, (hit ? '✓ ' : '✗ ') + authors[i]))));
     }),
@@ -456,7 +522,7 @@ function drawAnswers() {
   );
 }
 
-// ---------- Ведущий ----------
+// ---------- Администратор ----------
 function hostCode() { return store.get('hostCode'); }
 function host(op, data, button) { return act('host', { code: hostCode(), op, ...data }, button); }
 
@@ -464,24 +530,13 @@ function hostPanel(controls) {
   if (hostCode()) {
     const guarded = (ok, op, data) => e => { if (ok()) host(op, data, e.target); };
     return el('section', { className: 'host' },
-      el('p', { className: 'soft' }, 'Вы ведущий'),
+      el('p', { className: 'soft' }, 'Вы администратор'),
       controls(guarded),
       game.phase !== 'lobby' && link('Начать заново', guarded(
         () => confirm('Стереть все голоса и вернуться к началу? Факты останутся.'), 'reset')));
   }
-  // Когда игра идёт, у неё уже есть ведущий. Запасной вход, если его телефон сел: адрес с #host.
-  if (game.phase !== 'lobby' && !hostRescue) return null;
-  if (!hostOpen) return link('Я ведущий', () => { hostOpen = true; drawn = null; apply(game); document.getElementById('code').focus(); });
-  const input = el('input', { id: 'code', inputMode: 'numeric', autocomplete: 'off' });
-  const ok = btn('Войти как ведущий', async () => {
-    const code = input.value.trim();
-    input.blur();
-    store.set('hostCode', code);
-    if (await act('host', { code, op: 'check' }, ok)) return;
-    store.del('hostCode');
-  });
-  return el('section', { className: 'host' }, el('label', { htmlFor: 'code' }, 'Код ведущего'), input, ok,
-    link('Отмена', () => { input.blur(); hostOpen = hostRescue = false; drawn = null; apply(game); }));
+  // У начатой игры администратор уже есть. Запасной вход, если его телефон сел: адрес с #host.
+  return hostRescue ? el('section', { className: 'card' }, codeForm()) : null;
 }
 
 route();
