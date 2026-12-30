@@ -70,6 +70,7 @@
   .people .link { align-self: center; font-size: 15px; }
 
   .host { display: flex; flex-direction: column; gap: 12px; padding: 18px; border-radius: 20px; background: var(--deep); }
+  .host p:empty { display: none; }
   .row { display: flex; gap: 10px; }
   .row .btn.ghost { flex: 0 0 104px; width: auto; }
 
@@ -229,9 +230,12 @@ let choice = {};   // выбранное, но ещё не отправленн�
 let authors;       // ответы после «Проверить факты»
 let changes = 0;   // растёт при каждом действии: ответ опроса, начатого раньше, отбрасываем
 let hostOpen = false;
+let busy = false;     // действие ещё летит до таблицы (это 1–3 секунды)
+let checking = false; // ведущий нажал «Следующий факт», сверяем голоса
+let warnedFor;        // факт, про который ведущего уже предупредили
 
 function gameScreen() {
-  game = drawn = authors = null; choice = {};
+  game = drawn = authors = warnedFor = null; choice = {}; busy = checking = false;
   show(el('h2', {}, 'Игра'), el('p', { className: 'soft' }, 'Подключаемся…'));
   poll();
 }
@@ -266,15 +270,19 @@ async function act(action, data, button) {
   const v = visit;
   changes++;
   if (button) button.disabled = true;
+  busy = true;
+  updateCount();
   try {
     const st = await api(action, data);
     changes++;
+    busy = false;
     if (v === visit) { drawn = null; apply(st); }
     return true;
   } catch (e) {
     changes++;
-    if (v === visit) status(e.message, true);
+    busy = false;
     if (button) button.disabled = false;
+    if (v === visit) { status(e.message, true); updateCount(); }
     return false;
   }
 }
@@ -298,10 +306,41 @@ function apply(st) {
 
 function updateCount() {
   const n = document.getElementById('count');
-  if (!n || game.phase !== 'playing') return;
+  if (!n || !game || game.phase !== 'playing') return;
   const total = game.names.filter(x => x.joined).length;
   n.textContent = `Проголосовали ${total - game.waiting.length} из ${total}` +
     (hostCode() && game.waiting.length ? `. Ждём: ${game.waiting.join(', ')}` : '');
+  const next = document.getElementById('next');
+  if (!next) return;
+  const warned = warnedFor === factId() && game.waiting.length > 0;
+  next.disabled = busy || checking;
+  next.textContent = checking ? 'Проверяем голоса…' : warned ? 'Всё равно дальше'
+    : game.index + 1 === game.total ? 'Закончить' : 'Следующий факт';
+  document.getElementById('warn').textContent = warned && !checking
+    ? `Ещё не проголосовали: ${game.waiting.join(', ')}. Можно подождать или идти дальше.` : '';
+}
+
+const factId = () => game.game + ':' + game.index;
+
+// Голоса на экране могут отставать на несколько секунд, поэтому перед переходом спрашиваем таблицу.
+async function nextFact() {
+  const id = factId(), v = visit;
+  if (warnedFor !== id || !game.waiting.length) {
+    changes++; checking = true; updateCount();
+    try {
+      const st = await api('state');
+      changes++; checking = false;
+      if (v !== visit) return;
+      apply(st);
+    } catch (e) {
+      changes++; checking = false;
+      if (v === visit) { updateCount(); status(e.message, true); }
+      return;
+    }
+    if (game.phase !== 'playing' || factId() !== id) return;
+    if (game.waiting.length) { warnedFor = id; updateCount(); return; }
+  }
+  host('next', { from: game.index }, document.getElementById('next'));
 }
 
 const statusLine = () => { const m = message(); m.id = 'status'; return m; };
@@ -347,13 +386,20 @@ function drawLobby() {
 }
 
 function drawFact() {
-  const id = game.game + ':' + game.index;
+  const id = factId();
   const text = game.fact.startsWith(PREFIX) ? game.fact.slice(PREFIX.length) : game.fact;
   const s = nameSelect(game.names.map(n => ({ name: n.name })), 'Выберите имя', choice[id] || game.myVote, val => {
     choice[id] = val; sync();
   });
   s.id = 'vote';
-  const vote = btn('', () => { s.blur(); act('vote', { game: game.game, index: game.index, choice: s.value }, vote); });
+  const vote = btn('', async () => {
+    s.blur();
+    s.disabled = true;
+    vote.textContent = 'Отправляем голос…';
+    if (await act('vote', { game: game.game, index: game.index, choice: s.value }, vote)) return;
+    s.disabled = false;
+    vote.textContent = game.myVote ? 'Изменить голос' : 'Проголосовать';
+  });
   const note = statusLine();
   const sync = () => {
     vote.textContent = game.myVote ? 'Изменить голос' : 'Проголосовать';
@@ -361,7 +407,8 @@ function drawFact() {
     say(note, game.myVote ? `Ваш голос: ${game.myVote}` : '');
   };
   sync();
-  const last = game.index + 1 === game.total;
+  const next = btn('', nextFact);
+  next.id = 'next';
   show(
     el('p', { className: 'soft' }, `Факт ${game.index + 1} из ${game.total}`),
     el('div', { className: 'card fact-card' + (text.length > 90 ? ' long' : '') },
@@ -369,11 +416,10 @@ function drawFact() {
     el('label', { htmlFor: 'vote' }, 'Чей это факт?'),
     s, vote, note,
     el('p', { className: 'soft', id: 'count' }),
-    hostPanel(b => [el('div', { className: 'row' },
-      game.index > 0 && btn('Назад', b(() => true, 'back', { from: game.index }), 'ghost'),
-      btn(last ? 'Закончить' : 'Следующий факт', b(() =>
-        !game.waiting.length || confirm(`Ещё не проголосовали: ${game.waiting.join(', ')}. Идти дальше?`),
-        'next', { from: game.index })))]),
+    hostPanel(b => [
+      el('p', { id: 'warn', role: 'status' }),
+      el('div', { className: 'row' },
+        game.index > 0 && btn('Назад', b(() => true, 'back', { from: game.index }), 'ghost'), next)]),
   );
 }
 
